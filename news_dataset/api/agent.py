@@ -115,6 +115,27 @@ def _build_agent():
         return None
 
 
+def _ranking_answer() -> str | None:
+    """Rank tracked countries by their latest India-relative score."""
+    from news_dataset.api.country import latest_country_scores
+    rows = latest_country_scores()
+    scored = sorted((r for r in rows if r.get("score")),
+                    key=lambda r: r["score"]["value"], reverse=True)
+    if not scored:
+        return None
+    fmt = lambda r: f"{r['name']} {r['score']['value']} ({r['score']['band']}, as of {r['score']['as_of']})"  # noqa: E731
+    top = "; ".join(fmt(r) for r in scored[:3])
+    low = "; ".join(fmt(r) for r in scored[::-1][:2] if r not in scored[:3])
+    unscored = [r["name"] for r in rows if not r.get("score")]
+    text = f"Highest India-relative risk right now: {top}."
+    if low:
+        text += f" Lowest: {low}."
+    if unscored:
+        text += f" Not enough recent news to score: {', '.join(unscored)}."
+    return (text + " This measures geopolitical news risk relative to India, not travel "
+            "safety; check official travel advisories. (This is not investment advice.)")
+
+
 def _deterministic_answer(question: str) -> str:
     """No-LLM fallback: name any tracked countries mentioned and give their scores."""
     import re
@@ -123,15 +144,23 @@ def _deterministic_answer(question: str) -> str:
     hits = [m for f in FIPS_CODES if (m := country_meta(f))
             and (m["name"].lower() in ql
                  or re.search(rf"\b{f}\b", q))]  # FIPS only as a whole uppercase token
+    if not hits and re.search(
+        r"riski|risky|risk(?:y|iest)?\b.*\b(which|most|highest|top|rank)|"
+        r"\b(which|most|highest|top|rank|safe|safest|dangerous|travel)\b", ql
+    ):
+        ranked = _ranking_answer()
+        if ranked:
+            return ranked
     if not hits:
         try:
             m = _tool_market_snapshot()
             g, v, j, o = (m["geopolitical"], m["nifty_volatility"] or {},
                           m["joint_stress"] or {}, m["oil_gpr"])
-            return (f"Ask Forsyt isn't fully available right now. Today's read: news risk "
+            return (f"Today's read: news risk "
                     f"{g.get('gpr_index')} ({g.get('regime')}, {g.get('geo_percentile')}th pctile); "
                     f"NIFTY 5d vol forecast {v.get('vol_forecast_5d')}% ({v.get('regime')}); joint "
-                    f"stress {j.get('stress_regime')}; oil-GPR {o.get('index')}. Name a country "
+                    f"stress {j.get('stress_regime')}; oil-GPR 7-day avg {o.get('avg_7d')} "
+                    f"(today so far {o.get('index')}). Name a country "
                     "for its India-relative risk. (This is not investment advice.)")
         except Exception:
             logger.exception("market fallback failed")
