@@ -441,7 +441,23 @@ def run(
     files = list_processed_files(processed_dir, start_date, end_date)
     if dates:
         selected_dates = {pd.Timestamp(value).normalize() for value in dates}
-        files = [(date, path) for date, path in files if date.normalize() in selected_dates]
+        # Incremental runs take every other day's hits from the saved hits
+        # parquet. CI never persists that file, so it lags the parquets (it
+        # stopped at Aug 15) and those days would re-aggregate as zero hits.
+        # Rescore any parquet day newer than the saved hits too.
+        hits_path = output_dir / "corridor_article_hits.parquet"
+        saved_max = (
+            pd.to_datetime(pd.read_parquet(hits_path, columns=["date"])["date"]).max()
+            if hits_path.exists()
+            else None
+        )
+        # ponytail: re-scores the whole lag every hourly run; persist the hits
+        # parquet in the CI cache if that ever gets slow.
+        selected_dates |= {
+            date.normalize() for date, _ in files
+            if saved_max is None or pd.isna(saved_max) or date.normalize() > saved_max
+        }
+        files =[(date, path) for date, path in files if date.normalize() in selected_dates]
     if not files:
         raise FileNotFoundError(
             f"No Parquet files in {processed_dir} for {start_date}..{end_date}"
