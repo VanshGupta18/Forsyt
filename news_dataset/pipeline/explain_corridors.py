@@ -114,13 +114,22 @@ def explain_corridor(agent, corridor_row: dict, articles: list[dict]) -> str:
         if articles
         else "(no recent tagged articles for this corridor)"
     )
+    def num(key):
+        v = corridor_row.get(key)
+        return f"{float(v):.1f}" if v is not None else "n/a"
+
+    # The page headlines the 7-day operational average; today's value is a
+    # single (often still-filling) day and is 0 on any day without a hit, so
+    # anchoring on it produced "risk is 0.0" next to a non-zero headline.
     prompt = (
         f"Corridor: {corridor_row['corridor_name']}\n"
-        f"Today's risk score: {corridor_row['corridor_risk']:.1f} "
-        f"(7-day avg: {corridor_row.get('corridor_risk_7ma')}, "
-        f"30-day avg: {corridor_row.get('corridor_risk_30ma')})\n"
+        f"Operational risk score (7-day average, the headline number): {num('corridor_risk_7ma')}\n"
+        f"30-day average: {num('corridor_risk_30ma')}\n"
+        f"Today's single-day reading (partial day, often 0 when no article "
+        f"mentions the route yet): {num('corridor_risk')}\n"
         f"Recent related headlines:\n{headlines}\n\n"
-        "Explain why this corridor's risk score is at this level today."
+        "Explain why this corridor's 7-day operational risk score is at this level, "
+        "using the headlines. Compare it with the 30-day average."
     )
     result = agent(prompt)
     return str(result).strip()

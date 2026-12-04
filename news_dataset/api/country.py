@@ -10,6 +10,9 @@ an explicit low_confidence state when data is missing — never 500s the UI.
 """
 from __future__ import annotations
 
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -24,6 +27,8 @@ from news_dataset.api.country_facts import (
     country_macro,
     country_ports,
 )
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GPR_OUTPUT = REPO_ROOT / "gpr_index" / "outputs"
@@ -88,11 +93,15 @@ def _round(v, n=2):
 
 def _country_news(name: str, limit: int = 6) -> list[dict]:
     """Recent tagged articles mentioning the country (best-effort, name match)."""
-    try:
-        from news_dataset.api.gpr_service import get_events_feed
-        events = get_events_feed(limit=120, tagged_only=False)
-    except Exception:
-        return []
+    # Same 120-article feed for every country: fetch it once, share it.
+    events = cache_get("country:news-feed", ttl_seconds=600)
+    if events is _MISSING:
+        try:
+            from news_dataset.api.gpr_service import get_events_feed
+            events = get_events_feed(limit=120, tagged_only=False)
+        except Exception:
+            return []
+        cache_set("country:news-feed", events)
     needle = name.lower()
     hits = [e for e in events if needle in str(e.get("title", "")).lower()]
     return [
@@ -106,11 +115,19 @@ def _enrich(bundle: dict, meta: dict) -> dict:
     """Add free/open context: reference facts, macro indicators, country news."""
     iso2 = meta.get("iso2")
     iso3 = meta.get("iso3")
-    bundle["facts"] = country_facts(iso2) if iso2 else None
-    bundle["macro"] = country_macro(iso2) if iso2 else None
-    bundle["ports"] = country_ports(iso3) if iso3 else None
-    bundle["energy"] = country_energy(iso3) if iso3 else None
-    bundle["top_events"] = _country_news(meta.get("name", ""))
+    # Independent network calls (REST Countries, World Bank, ports, OWID, DB):
+    # run them together so a cold card costs the slowest one, not the sum.
+    jobs = {
+        "facts": (country_facts, iso2),
+        "macro": (country_macro, iso2),
+        "ports": (country_ports, iso3),
+        "energy": (country_energy, iso3),
+        "top_events": (_country_news, meta.get("name", "")),
+    }
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futures = {k: pool.submit(fn, arg) for k, (fn, arg) in jobs.items() if arg}
+        for key in jobs:
+            bundle[key] = futures[key].result() if key in futures else None
     return bundle
 
 
@@ -170,22 +187,59 @@ def build_country_bundle(fips: str, summary: bool = True) -> dict | None:
     return bundle
 
 
+def _cache_key(fips: str) -> str:
+    return f"country:{fips}:{BILATERAL_CSV.stat().st_mtime if BILATERAL_CSV.exists() else 0}"
+
+
+def cached_country_bundle(fips: str) -> dict | None:
+    hit = cache_get(_cache_key(fips), ttl_seconds=CACHE_TTL)
+    if hit is not _MISSING:
+        return hit
+    bundle = build_country_bundle(fips)
+    if bundle is not None:
+        cache_set(_cache_key(fips), bundle)
+    return bundle
+
+
+_warm_lock = threading.Lock()
+
+
+def warm_country_cache() -> None:
+    """Build every uncached country card in a background thread.
+
+    The cache is in-process, so after a deploy/idle spin-down the first click
+    on each country paid ~10s of live lookups. Warming when the countries page
+    loads (and at startup) turns those clicks into cache hits.
+    """
+    def run():
+        if not _warm_lock.acquire(blocking=False):
+            return  # a warm is already running
+        try:
+            for fips in FIPS_CODES:
+                if cache_get(_cache_key(fips), ttl_seconds=CACHE_TTL) is _MISSING:
+                    try:
+                        cached_country_bundle(fips)
+                    except Exception:
+                        logger.exception("country warm failed for %s", fips)
+        finally:
+            _warm_lock.release()
+
+    threading.Thread(target=run, daemon=True, name="country-warm").start()
+
+
 def register_country(app: Flask) -> None:
+    warm_country_cache()
+
     @app.get("/api/pages/country/<fips>")
     def api_country(fips: str):
-        fips = fips.upper()
-        cache_key = f"country:{fips}:{BILATERAL_CSV.stat().st_mtime if BILATERAL_CSV.exists() else 0}"
-        hit = cache_get(cache_key, ttl_seconds=CACHE_TTL)
-        if hit is not _MISSING:
-            return jsonify(hit)
-        bundle = build_country_bundle(fips)
+        bundle = cached_country_bundle(fips.upper())
         if bundle is None:
             return jsonify({"error": f"unknown or unsupported country: {fips}"}), 404
-        cache_set(cache_key, bundle)
         return jsonify(bundle)
 
     @app.get("/api/countries")
     def api_countries():
+        warm_country_cache()
         # Latest bilateral score per country, so the map can colour by risk.
         # Countries with no scored day yet get score=None (drawn as no-data).
         df = _load_bilateral()
