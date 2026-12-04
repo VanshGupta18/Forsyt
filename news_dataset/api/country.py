@@ -186,4 +186,22 @@ def register_country(app: Flask) -> None:
 
     @app.get("/api/countries")
     def api_countries():
-        return jsonify({"countries": [country_meta(f) for f in FIPS_CODES]})
+        # Latest bilateral score per country, so the map can colour by risk.
+        # Countries with no scored day yet get score=None (drawn as no-data).
+        df = _load_bilateral()
+        latest = (
+            df.sort_values("date").groupby("country_code").tail(1).set_index("country_code")
+            if not df.empty else pd.DataFrame()
+        )
+        out = []
+        for f in FIPS_CODES:
+            meta = country_meta(f)
+            if f in latest.index:
+                row = latest.loc[f]
+                value = _round(row["bilateral_gpr_index"], 1) or 0.0
+                meta["score"] = {"value": round(value), "band": _band(value),
+                                 "as_of": row["date"].strftime("%Y-%m-%d")}
+            else:
+                meta["score"] = None
+            out.append(meta)
+        return jsonify({"countries": out})

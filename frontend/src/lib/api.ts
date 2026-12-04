@@ -786,7 +786,14 @@ export async function fetchPortfolioSummary(analysis: PortfolioAnalysis): Promis
 // ---------------------------------------------------------------------------
 // Country cards (India-relative bilateral risk) + Ask Forsyt agent.
 // ---------------------------------------------------------------------------
-export type CountryMeta = { fips: string; name: string; iso2: string; corridors: string[] }
+export type CountryMeta = {
+  fips: string
+  name: string
+  iso2: string
+  corridors: string[]
+  // Latest scored day for the map colour; null when the pair has no data yet.
+  score?: { value: number; band: NonNullable<CountryScore['band']>; as_of: string } | null
+}
 export type CountryScore = {
   value: number | null
   band: 'Low' | 'Normal' | 'Elevated' | 'High' | null
@@ -858,6 +865,14 @@ export async function askForsyt(question: string): Promise<AskAnswer> {
   const data = (await res.json()) as AskAnswer
   if (!res.ok) throw new Error(data.error || `${url} -> ${res.status}`)
   return data
+}
+
+// Map fill per band: red risky, yellow moderate, green calm.
+export function countryBandFill(band: CountryScore['band'] | undefined): string {
+  if (band === 'High' || band === 'Elevated') return 'var(--corridor-accent-alert)'
+  if (band === 'Normal') return 'var(--corridor-accent-watch)'
+  if (band === 'Low') return 'var(--corridor-accent-clear)'
+  return 'rgba(255,255,255,0.25)'
 }
 
 export function countryBandColor(band: CountryScore['band']): string {
