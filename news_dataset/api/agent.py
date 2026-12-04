@@ -26,7 +26,6 @@ from news_dataset.api.country import build_country_bundle
 
 logger = logging.getLogger(__name__)
 CACHE_TTL = 3600
-DEFAULT_MODEL = "gemini-3.8-flash"
 
 SYSTEM = (
     "You are Forsyt's geopolitical-risk analyst for Indian markets. Answer questions about "
@@ -99,17 +98,17 @@ def _register_strands_tools():
 
 
 def _build_agent():
-    """Return a Strands Agent on Gemini, or None if unavailable."""
-    if not os.environ.get("GEMINI_API_KEY"):
+    """Return a Strands Agent on the configured provider (agent_model.py:
+    Gemini, OpenAI or Ollama), or None if unavailable."""
+    from news_dataset import agent_model
+    if not agent_model.is_configured():
         return None
     tools = _register_strands_tools()
     if tools is None:
         return None
     try:
         from strands import Agent
-        from strands.models.gemini import GeminiModel
-        model = GeminiModel(model_id=os.environ.get("GEMINI_MODEL", DEFAULT_MODEL))
-        return Agent(model=model, tools=tools, system_prompt=SYSTEM)
+        return Agent(model=agent_model.build_model(0.2), tools=tools, system_prompt=SYSTEM)
     except Exception:
         logger.exception("failed to build Strands agent; falling back")
         return None
