@@ -15,7 +15,7 @@ Beginner note — why this module exists at all:
     ships a `sagemaker` provider and only FORSYT_MODEL_PROVIDER changes.
 
 Choosing a provider:
-    FORSYT_MODEL_PROVIDER — "ollama" or "gemini". If unset, we pick Gemini
+    FORSYT_MODEL_PROVIDER — "ollama", "gemini" or "openai". If unset, we pick Gemini
     when GEMINI_API_KEY is present and Ollama otherwise, because that's the
     right default in both places this runs: the GitHub Actions runner
     installs Ollama locally (no API key, no account), while a hosted API
@@ -24,6 +24,7 @@ Choosing a provider:
     ollama: OLLAMA_HOST (default http://localhost:11434)
             OLLAMA_MODEL_ID (default qwen2.5:7b-instruct)
     gemini: GEMINI_API_KEY (required), GEMINI_MODEL (default below)
+    openai: OPENAI_API_KEY (required), OPENAI_MODEL (default below)
 
 Nothing here is a hard dependency. `strands` lives in requirements-ai.txt and
 is NOT installed in the API container, so every import is done lazily inside
@@ -43,6 +44,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:7b-instruct"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"  # override with OPENAI_MODEL
 
 
 def provider_name() -> str:
@@ -50,7 +52,11 @@ def provider_name() -> str:
     explicit = os.environ.get("FORSYT_MODEL_PROVIDER", "").strip().lower()
     if explicit:
         return explicit
-    return "gemini" if os.environ.get("GEMINI_API_KEY") else "ollama"
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    return "ollama"
 
 
 def is_configured() -> bool:
@@ -68,6 +74,8 @@ def is_configured() -> bool:
     provider = provider_name()
     if provider == "gemini":
         return bool(os.environ.get("GEMINI_API_KEY"))
+    if provider == "openai":
+        return bool(os.environ.get("OPENAI_API_KEY"))
     if provider == "ollama":
         return True  # no credential to check; reachability is caught at call time
     return False
@@ -102,9 +110,23 @@ def _build_model(temperature: float) -> Any:
             },
         )
 
+    if provider == "openai":
+        from strands.models.openai import OpenAIModel
+
+        return OpenAIModel(
+            client_args={"api_key": os.environ["OPENAI_API_KEY"]},
+            model_id=os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL),
+            params={"temperature": temperature, "max_tokens": 800},
+        )
+
     raise ValueError(
-        f"unknown FORSYT_MODEL_PROVIDER {provider!r} (expected 'ollama' or 'gemini')"
+        f"unknown FORSYT_MODEL_PROVIDER {provider!r} (expected 'ollama', 'gemini' or 'openai')"
     )
+
+
+def build_model(temperature: float = 0.2) -> Any:
+    """The configured provider's Strands model, for callers that add tools."""
+    return _build_model(temperature)
 
 
 def build_agent(system_prompt: str, temperature: float = 0.2) -> Any:
