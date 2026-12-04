@@ -123,18 +123,33 @@ def backfill_missing_parquets(
     lookback_days: int = BACKFILL_LOOKBACK_DAYS,
     allow_incomplete_denominator: bool = False,
 ) -> list[str]:
-    """Export parquet for recent days that have data but no cached file yet."""
+    """Export parquet for recent days that are missing or stale.
+
+    A parquet is stale when it has fewer rows than the day's current seen-link
+    count: it was exported mid-day (e.g. the 00:20 UTC hourly run) and the day
+    kept filling in afterwards. Without this, that partial file is cached
+    forever and the day is scored on a handful of articles (3 articles → GPR
+    10,430; no positives → 0).
+    """
+    import pyarrow.parquet as pq
+
     start_day = max(end_day - timedelta(days=lookback_days), INDIA_GPR_INDEX_START)
     created: list[str] = []
     for day in _days(start_day, end_day):
         ymd = day.strftime("%Y%m%d")
         path = INDIA_PROCESSED_DIR / f"india_processed_{ymd}.parquet"
+        force = False
         if path.exists():
-            continue
+            start = datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
+            seen = db.count_geo_seen_articles(start, start + timedelta(days=1))
+            if pq.read_metadata(path).num_rows >= seen:
+                continue
+            force = True
         try:
             result = process_day(
                 day,
                 INDIA_PROCESSED_DIR,
+                force=force,
                 allow_incomplete_denominator=allow_incomplete_denominator,
             )
         except ExportIntegrityError as exc:

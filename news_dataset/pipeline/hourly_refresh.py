@@ -29,7 +29,7 @@ import argparse
 import logging
 import os
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 REPO_ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -158,7 +158,12 @@ def run_platform_refresh(*, skip_nlp: bool = False, skip_dual_signal: bool = Fal
         except Exception as exc:
             details[f"export_{day.isoformat()}_error"] = str(exc)
 
-    dirty = [d for d in (yesterday, today) if d >= INDIA_GPR_INDEX_START]
+    # Days the backfill just re-exported (missing or stale parquet) must be
+    # rescored too, or they keep the score from their partial parquet.
+    dirty = sorted(
+        {yesterday, today} | {date.fromisoformat(d) for d in backfilled}
+    )
+    dirty = [d for d in dirty if d >= INDIA_GPR_INDEX_START]
     run_gpr_range(INDIA_GPR_INDEX_START, today, dirty_days=dirty or None)
     counts = sync_all()
     details["sync"] = counts
