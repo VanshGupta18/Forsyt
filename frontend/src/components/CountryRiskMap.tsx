@@ -7,6 +7,7 @@ import type { Topology } from 'topojson-specification'
 import type { FeatureCollection } from 'geojson'
 import countries110m from 'world-atlas/countries-110m.json'
 import { FIPS_BY_ATLAS_NAME } from '../lib/countryGeo'
+import { countryBandFill, type CountryMeta } from '../lib/api'
 
 const WIDTH = 1000
 const HEIGHT = 460
@@ -29,9 +30,11 @@ const countryPaths = features.map((f, i) => ({
 export default function CountryRiskMap({
   selected,
   onSelect,
+  scores = {},
 }: {
   selected: string | null
   onSelect: (fips: string) => void
+  scores?: Record<string, CountryMeta['score']>
 }) {
   return (
     <svg
@@ -44,22 +47,25 @@ export default function CountryRiskMap({
       {countryPaths.map((c) => {
         const tracked = c.fips != null
         const isSelected = tracked && c.fips === selected
+        const score = tracked ? scores[c.fips as string] : null
         return (
           <path
             key={c.key}
             d={c.d}
             onClick={tracked ? () => onSelect(c.fips as string) : undefined}
-            className={
-              tracked
-                ? `cursor-pointer transition-colors ${
-                    isSelected ? 'fill-corridor-alert' : 'fill-white/25 hover:fill-corridor-watch'
-                  }`
-                : 'fill-white/[0.06]'
-            }
-            stroke="rgba(255,255,255,0.15)"
-            strokeWidth={0.4}
+            className={tracked ? 'cursor-pointer transition-opacity hover:opacity-80' : undefined}
+            fill={tracked ? countryBandFill(score?.band) : 'rgba(255,255,255,0.06)'}
+            fillOpacity={tracked ? 0.85 : 1}
+            stroke={isSelected ? '#ffffff' : 'rgba(255,255,255,0.15)'}
+            strokeWidth={isSelected ? 1.5 : 0.4}
           >
-            {tracked && <title>{c.name} — click for India-relative risk</title>}
+            {tracked && (
+              <title>
+                {score
+                  ? `${c.name} — ${score.band} (${score.value}) as of ${score.as_of}`
+                  : `${c.name} — no scored news yet`}
+              </title>
+            )}
           </path>
         )
       })}
