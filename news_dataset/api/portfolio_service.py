@@ -131,6 +131,131 @@ _SECTOR_SEED: dict[str, str] = {
     "BHARTIARTL": "Communication Services",
 }
 
+# More NSE names, sectors taken from Yahoo Finance (2026-12-04). Yahoo's
+# per-ticker .info lookups get rate-limited from cloud IPs (Render), which
+# left whole portfolios 'Unclassified'; a seeded name needs no lookup.
+_SECTOR_SEED.update({
+    "ABB": "Industrials",
+    "ADANIENSOL": "Utilities",
+    "ADANIENT": "Energy",
+    "ADANIGREEN": "Utilities",
+    "ADANIPOWER": "Utilities",
+    "AMBUJACEM": "Basic Materials",
+    "APOLLOHOSP": "Healthcare",
+    "ASHOKLEY": "Industrials",
+    "ASIANPAINT": "Basic Materials",
+    "AUBANK": "Financial Services",
+    "AUROPHARMA": "Healthcare",
+    "BAJAJ-AUTO": "Consumer Cyclical",
+    "BAJAJFINSV": "Financial Services",
+    "BANDHANBNK": "Financial Services",
+    "BANKBARODA": "Financial Services",
+    "BANKINDIA": "Financial Services",
+    "BDL": "Industrials",
+    "BEL": "Industrials",
+    "BERGEPAINT": "Basic Materials",
+    "BHEL": "Industrials",
+    "BIOCON": "Healthcare",
+    "BOSCHLTD": "Consumer Cyclical",
+    "BRITANNIA": "Consumer Defensive",
+    "CANBK": "Financial Services",
+    "CENTRALBK": "Financial Services",
+    "CGPOWER": "Industrials",
+    "CHOLAFIN": "Financial Services",
+    "COCHINSHIP": "Industrials",
+    "COFORGE": "Technology",
+    "COLPAL": "Consumer Defensive",
+    "CONCOR": "Industrials",
+    "DABUR": "Consumer Defensive",
+    "DIVISLAB": "Healthcare",
+    "DIXON": "Technology",
+    "DMART": "Consumer Defensive",
+    "EICHERMOT": "Consumer Cyclical",
+    "ETERNAL": "Consumer Cyclical",
+    "FEDERALBNK": "Financial Services",
+    "GAIL": "Utilities",
+    "GODREJCP": "Consumer Defensive",
+    "GRASIM": "Basic Materials",
+    "GTLINFRA": "Technology",
+    "HAL": "Industrials",
+    "HAVELLS": "Industrials",
+    "HDFCLIFE": "Financial Services",
+    "HEROMOTOCO": "Consumer Cyclical",
+    "HINDPETRO": "Energy",
+    "HINDZINC": "Basic Materials",
+    "HUDCO": "Financial Services",
+    "ICICIPRULI": "Financial Services",
+    "IDEA": "Communication Services",
+    "IDFCFIRSTB": "Financial Services",
+    "IGL": "Utilities",
+    "INDIANB": "Financial Services",
+    "INDIGO": "Industrials",
+    "INDUSINDBK": "Financial Services",
+    "IOB": "Financial Services",
+    "IRCON": "Industrials",
+    "IRCTC": "Consumer Cyclical",
+    "IREDA": "Financial Services",
+    "IRFC": "Financial Services",
+    "JINDALSTEL": "Basic Materials",
+    "JIOFIN": "Financial Services",
+    "KEI": "Industrials",
+    "KWIL": "Consumer Defensive",
+    "LICI": "Financial Services",
+    "LUPIN": "Healthcare",
+    "MAHABANK": "Financial Services",
+    "MARICO": "Consumer Defensive",
+    "MAZDOCK": "Industrials",
+    "MGL": "Utilities",
+    "MOTHERSON": "Consumer Cyclical",
+    "MPHASIS": "Technology",
+    "MRF": "Consumer Cyclical",
+    "MUTHOOTCAP": "Financial Services",
+    "MUTHOOTFIN": "Financial Services",
+    "NATIONALUM": "Basic Materials",
+    "NAUKRI": "Communication Services",
+    "NBCC": "Industrials",
+    "NHPC": "Utilities",
+    "NMDC": "Basic Materials",
+    "NYKAA": "Consumer Cyclical",
+    "OIL": "Energy",
+    "OLAELEC": "Consumer Cyclical",
+    "PAGEIND": "Consumer Cyclical",
+    "PAYTM": "Technology",
+    "PERSISTENT": "Technology",
+    "PETRONET": "Energy",
+    "PFC": "Financial Services",
+    "PIDILITIND": "Basic Materials",
+    "PNB": "Financial Services",
+    "POLICYBZR": "Financial Services",
+    "POLYCAB": "Industrials",
+    "RECLTD": "Financial Services",
+    "RVNL": "Industrials",
+    "SAIL": "Basic Materials",
+    "SBICARD": "Financial Services",
+    "SBILIFE": "Financial Services",
+    "SHREECEM": "Basic Materials",
+    "SIEMENS": "Industrials",
+    "SPICEJET": "Industrials",
+    "SRF": "Industrials",
+    "SUZLON": "Industrials",
+    "SWSOLAR": "Technology",
+    "TATACHEM": "Basic Materials",
+    "TATAELXSI": "Technology",
+    "TATAPOWER": "Utilities",
+    "TORNTPHARM": "Healthcare",
+    "TRENT": "Consumer Cyclical",
+    "TVSMOTOR": "Consumer Cyclical",
+    "UBL": "Consumer Defensive",
+    "UCOBANK": "Financial Services",
+    "UNIONBANK": "Financial Services",
+    "UPL": "Basic Materials",
+    "UTKARSHBNK": "Financial Services",
+    "VEDL": "Basic Materials",
+    "VOLTAS": "Consumer Cyclical",
+    "YESBANK": "Financial Services",
+    "ZYDUSLIFE": "Healthcare",
+})
+
 _sector_cache: dict[str, str] = {}
 
 
@@ -152,14 +277,22 @@ def resolve_sector(ticker: str) -> str:
     if sector is None:
         yf = _get_yfinance()
         if yf is not None:
-            try:
-                # Use the normalised Yahoo symbol (GTLINFRA.NS), not the raw
-                # Zerodha tradingsymbol (gtlinfra-eq), which yfinance can't resolve.
-                info = yf.Ticker(_yf_symbol(ticker)).info or {}
-                sector = info.get("sector")
-            except Exception:
-                logger.warning("yfinance sector lookup failed for %s", ticker)
-    sector = sector or "Unclassified"
+            # Normalised Yahoo symbol (GTLINFRA.NS), not the raw Zerodha
+            # tradingsymbol; then the BSE listing for NSE-less names (SPICEJET).
+            symbols = [_yf_symbol(ticker)]
+            if symbols[0].endswith(".NS"):
+                symbols.append(symbols[0][:-3] + ".BO")
+            for symbol in symbols:
+                try:
+                    sector = (yf.Ticker(symbol).info or {}).get("sector")
+                except Exception:
+                    logger.warning("yfinance sector lookup failed for %s", symbol)
+                if sector:
+                    break
+    if not sector:
+        # Not cached: a throttled lookup must be retried next time, not pinned
+        # as Unclassified for the life of the process.
+        return "Unclassified"
     _sector_cache[base] = sector
     return sector
 
