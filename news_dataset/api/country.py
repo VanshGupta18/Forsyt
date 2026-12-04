@@ -187,6 +187,28 @@ def build_country_bundle(fips: str, summary: bool = True) -> dict | None:
     return bundle
 
 
+def latest_country_scores() -> list[dict]:
+    """Every tracked country with its latest bilateral score (map colour, Ask
+    Forsyt rankings). score=None when the pair has no scored day yet."""
+    df = _load_bilateral()
+    latest = (
+        df.sort_values("date").groupby("country_code").tail(1).set_index("country_code")
+        if not df.empty else pd.DataFrame()
+    )
+    out = []
+    for f in FIPS_CODES:
+        meta = country_meta(f)
+        if f in latest.index:
+            row = latest.loc[f]
+            value = _round(row["bilateral_gpr_index"], 1) or 0.0
+            meta["score"] = {"value": round(value), "band": _band(value),
+                             "as_of": row["date"].strftime("%Y-%m-%d")}
+        else:
+            meta["score"] = None
+        out.append(meta)
+    return out
+
+
 def _cache_key(fips: str) -> str:
     return f"country:{fips}:{BILATERAL_CSV.stat().st_mtime if BILATERAL_CSV.exists() else 0}"
 
@@ -239,22 +261,4 @@ def register_country(app: Flask) -> None:
     @app.get("/api/countries")
     def api_countries():
         warm_country_cache()
-        # Latest bilateral score per country, so the map can colour by risk.
-        # Countries with no scored day yet get score=None (drawn as no-data).
-        df = _load_bilateral()
-        latest = (
-            df.sort_values("date").groupby("country_code").tail(1).set_index("country_code")
-            if not df.empty else pd.DataFrame()
-        )
-        out = []
-        for f in FIPS_CODES:
-            meta = country_meta(f)
-            if f in latest.index:
-                row = latest.loc[f]
-                value = _round(row["bilateral_gpr_index"], 1) or 0.0
-                meta["score"] = {"value": round(value), "band": _band(value),
-                                 "as_of": row["date"].strftime("%Y-%m-%d")}
-            else:
-                meta["score"] = None
-            out.append(meta)
-        return jsonify({"countries": out})
+        return jsonify({"countries": latest_country_scores()})

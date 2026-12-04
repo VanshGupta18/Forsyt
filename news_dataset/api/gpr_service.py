@@ -504,6 +504,9 @@ def _oil_gpr() -> dict | None:
     return {
         "as_of": str(df["date"].iloc[-1])[:10] if "date" in df.columns else None,
         "index": round(now, 1),
+        # Today's value is a partial day (0 until an oil-route article lands);
+        # the 7-day average is the steadier read.
+        "avg_7d": round(float(clean.tail(7).mean()), 1),
         "change_7d": round(now - prior, 1) if prior is not None else None,
         "percentile": _pctile(idx, now),
         "spark": _downsample_records(df.assign(gpr_oil_index=idx), {"gpr_oil_index": "v"}),
