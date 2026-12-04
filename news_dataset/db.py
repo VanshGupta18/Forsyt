@@ -18,6 +18,8 @@ import html
 import json
 import logging
 import os
+import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -72,25 +74,58 @@ PUBLIC_TABLES = (
 )
 
 _pool: psycopg2.pool.ThreadedConnectionPool | None = None
+_pool_lock = threading.Lock()
+# Pooled connections can die while idle (Supabase pooler timeout, laptop
+# sleep). Ping any connection idle longer than this before handing it out.
+_IDLE_PING_SECONDS = 30
+_last_used: dict[int, float] = {}
 
 
 def _ensure_pool() -> psycopg2.pool.ThreadedConnectionPool:
     global _pool
-    if _pool is None:
-        pool_min = max(1, int(os.environ.get("DATABASE_POOL_MIN", "2")))
-        pool_max = max(pool_min, int(os.environ.get("DATABASE_POOL_MAX", "20")))
-        _pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, DATABASE_URL)
+    # Page bundles open connections from several threads at once, so guard
+    # the lazy init or two threads each build (and leak) a pool.
+    with _pool_lock:
+        if _pool is None:
+            pool_min = max(1, int(os.environ.get("DATABASE_POOL_MIN", "2")))
+            pool_max = max(pool_min, int(os.environ.get("DATABASE_POOL_MAX", "20")))
+            # Fail fast on dead sockets instead of hanging a request thread
+            # forever: the API has only 4 threads, so a few silent hangs
+            # stall every page. tcp_user_timeout bounds the SELECT 1 ping
+            # below; keepalives catch connections the pooler dropped.
+            _pool = psycopg2.pool.ThreadedConnectionPool(
+                pool_min,
+                pool_max,
+                DATABASE_URL,
+                connect_timeout=10,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=3,
+                tcp_user_timeout=10000,
+            )
     return _pool
 
 
 def get_connection():
-    conn = _ensure_pool().getconn()
+    pool = _ensure_pool()
+    conn = pool.getconn()
+    if time.monotonic() - _last_used.get(id(conn), 0) > _IDLE_PING_SECONDS:
+        try:
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        except psycopg2.Error:
+            logger.warning("dropping dead pooled DB connection")
+            pool.putconn(conn, close=True)
+            conn = pool.getconn()
     conn.autocommit = False
     return conn
 
 
 def release_connection(conn) -> None:
     if conn is not None:
+        _last_used[id(conn)] = time.monotonic()
         _ensure_pool().putconn(conn)
 
 
