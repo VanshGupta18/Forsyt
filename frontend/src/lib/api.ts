@@ -775,7 +775,7 @@ export async function fetchPortfolioSummary(analysis: PortfolioAnalysis): Promis
   const url = `${API_BASE}/api/portfolio/summary`
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ analysis }),
   })
   const data = (await res.json()) as AiSummary
@@ -859,7 +859,7 @@ export async function askForsyt(question: string): Promise<AskAnswer> {
   const url = `${API_BASE}/api/ask`
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ question }),
   })
   const data = (await res.json()) as AskAnswer
