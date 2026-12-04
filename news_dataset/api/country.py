@@ -209,7 +209,8 @@ def warm_country_cache() -> None:
 
     The cache is in-process, so after a deploy/idle spin-down the first click
     on each country paid ~10s of live lookups. Warming when the countries page
-    loads (and at startup) turns those clicks into cache hits.
+    loads turns those clicks into cache hits. Not run at boot: Render's free
+    instance is tiny and boot is when its health check is watching.
     """
     def run():
         if not _warm_lock.acquire(blocking=False):
@@ -228,8 +229,6 @@ def warm_country_cache() -> None:
 
 
 def register_country(app: Flask) -> None:
-    warm_country_cache()
-
     @app.get("/api/pages/country/<fips>")
     def api_country(fips: str):
         bundle = cached_country_bundle(fips.upper())
